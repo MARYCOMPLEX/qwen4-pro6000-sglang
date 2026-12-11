@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.dl_venv/
+logs/
+models/
+*.log
+*.bak
+*.orig
+.cf_tunnel_token
+qwen4_endpoint.json
+.env
+.DS_Store
+Thumbs.db

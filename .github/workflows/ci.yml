@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight test dependencies
+        run: python -m pip install --upgrade pip httpx uvicorn
+
+      - name: Syntax check all Python modules
+        run: |
+          python -m py_compile proxy/qwen4_proxy_v3.py
+          python -m py_compile patches/patch_qwen4_detector.py
+          python -m py_compile watchdog/service_watchdog_qwen4.py
+          python -m py_compile scripts/verify_qwen4_e2e.py
+          python -m py_compile examples/sdk_examples.py
+
+      - name: Run offline unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Bash syntax check
+        run: bash -n scripts/deploy_qwen4_pro6000.sh

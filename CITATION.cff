@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "qwen4-pro6000-sglang: Full BF16 Qwen4-35B-A3B + DFlash2 Production Deployment Kit for RTX PRO 6000 96GB"
+message: "If you use this deployment kit, streaming patch, or engineering notes in your work, please cite it as below."
+type: software
+authors:
+  - alias: "MARYCOMPLEX"
+repository-code: "https://github.com/MARYCOMPLEX/qwen4-pro6000-sglang"
+url: "https://github.com/MARYCOMPLEX/qwen4-pro6000-sglang"
+license: Apache-2.0
+version: "1.0.0"
+date-released: "2026-12-11"
+keywords:
+  - qwen4
+  - sglang
+  - dflash2
+  - rtx-pro-6000
+  - blackwell
+  - sm_120
+  - speculative-decoding
+  - llm-serving
+  - tool-calling
+  - streaming

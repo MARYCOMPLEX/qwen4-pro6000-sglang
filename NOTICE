@@ -1,0 +1,64 @@
+qwen4-pro6000-sglang
+Copyright 2026 MARYCOMPLEX and contributors
+
+This repository contains original deployment scripts, ASGI proxy middleware,
+incremental XML tool-call streaming patches, passive crash-recovery watchdogs,
+verification suites, and engineering documentation licensed under the Apache
+License, Version 2.0 (see LICENSE).
+
+================================================================================
+INTELLECTUAL PROPERTY, MODEL WEIGHTS & THIRD-PARTY ATTRIBUTION
+================================================================================
+
+This repository DOES NOT host, bundle, or redistribute any model weights. All
+model weights are downloaded directly from Hugging Face at runtime by the user
+and remain governed strictly by their respective upstream licenses:
+
+1. Qwen Base Architecture & Tokenizers
+   - Copyright: Alibaba Cloud / Qwen Team
+   - Upstream: https://github.com/QwenLM
+   - Note: Users must comply with the license terms published on the respective
+     Qwen model card(s).
+
+2. yanauto/Qwen4-35B-A3B-Heretic (Community Abliterated BF16 Checkpoint)
+   - Upstream: https://huggingface.co/yanauto/Qwen4-35B-A3B-Heretic
+   - Governed by the license specified on its Hugging Face repository card.
+
+3. RadixArk/Qwen4-35B-A3B-Dflash2 (DFlash2 Speculative Draft Model)
+   - Upstream: https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2
+   - Governed by the license specified on its Hugging Face repository card.
+
+4. SGLang (Structured Generation Language Serving Engine)
+   - Copyright: SGLang Project Contributors
+   - License: Apache-2.0
+   - Upstream: https://github.com/sgl-project/sglang
+   - Note: `patches/patch_qwen4_detector.py` modifies SGLang's runtime
+     `qwen4_detector.py` in-place (preserving `.orig` backup) to enable
+     incremental tool-call streaming while keeping Apache-2.0 compatibility.
+
+5. FlashInfer, PyTorch, Triton, TileLang, Apache TVM-FFI, XGrammar, uv, cloudflared
+   - Each third-party runtime dependency installed by `scripts/deploy_qwen4_pro6000.sh`
+     remains subject to its own open-source license (Apache-2.0 / BSD-3-Clause / MIT).
+
+================================================================================
+TRADEMARK & AFFILIATION DISCLAIMER
+================================================================================
+
+"NVIDIA", "RTX", "RTX PRO 6000", "Blackwell", and "CUDA" are trademarks of
+NVIDIA Corporation. "Qwen" is a trademark of Alibaba Group Holding Limited.
+"OpenAI" is a trademark of OpenAI, Inc. "Anthropic" and "Claude" are
+trademarks of Anthropic, PBC. "Cloudflare" is a trademark of Cloudflare, Inc.
+"Google Colab" is a trademark of Google LLC.
+
+This is an independent community engineering project and is NOT officially
+affiliated with, endorsed by, or sponsored by any of the above organizations.
+
+================================================================================
+RESPONSIBLE USE NOTICE
+================================================================================
+
+This project provides infrastructure tooling for deploying open-weight models
+(both official and community uncensored/heretic checkpoints; set `MODEL_REPO`
+to any compatible Qwen4-35B-A3B Hugging Face repository). Users are solely
+responsible for ensuring their deployment and usage comply with applicable
+laws, platform Terms of Service, and upstream model licenses.
