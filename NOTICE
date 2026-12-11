@@ -36,7 +36,7 @@ and remain governed strictly by their respective upstream licenses:
      `qwen4_detector.py` in-place (preserving `.orig` backup) to enable
      incremental tool-call streaming while keeping Apache-2.0 compatibility.
 
-5. FlashInfer, PyTorch, Triton, TileLang, Apache TVM-FFI, XGrammar, uv, cloudflared
+5. FlashInfer, PyTorch, Triton, TileLang, Apache TVM-FFI, XGrammar, uv
    - Each third-party runtime dependency installed by `scripts/deploy_qwen4_pro6000.sh`
      remains subject to its own open-source license (Apache-2.0 / BSD-3-Clause / MIT).
 
@@ -47,8 +47,7 @@ TRADEMARK & AFFILIATION DISCLAIMER
 "NVIDIA", "RTX", "RTX PRO 6000", "Blackwell", and "CUDA" are trademarks of
 NVIDIA Corporation. "Qwen" is a trademark of Alibaba Group Holding Limited.
 "OpenAI" is a trademark of OpenAI, Inc. "Anthropic" and "Claude" are
-trademarks of Anthropic, PBC. "Cloudflare" is a trademark of Cloudflare, Inc.
-"Google Colab" is a trademark of Google LLC.
+trademarks of Anthropic, PBC.
 
 This is an independent community engineering project and is NOT officially
 affiliated with, endorsed by, or sponsored by any of the above organizations.

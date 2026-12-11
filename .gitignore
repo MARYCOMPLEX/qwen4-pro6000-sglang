@@ -8,7 +8,6 @@ models/
 *.log
 *.bak
 *.orig
-.cf_tunnel_token
 qwen4_endpoint.json
 .env
 .DS_Store

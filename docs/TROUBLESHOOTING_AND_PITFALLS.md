@@ -16,7 +16,7 @@
 9. [Tool-Call Streaming Freeze (`1.6s–14s` Dead Silence in Upstream `qwen4_detector.py`)](#9-tool-call-streaming-freeze-16s14s-dead-silence-in-upstream-qwen4_detectorpy)
 10. [Hidden 30-Second GPU Dummy Prefill Trap (`GET /health` == `/health_generate`)](#10-hidden-30-second-gpu-dummy-prefill-trap-get-health--health_generate)
 11. [Triton `fused_moe_kernel` Low-VRAM Device-Load Warnings at `0.955` Static Fraction](#11-triton-fused_moe_kernel-low-vram-device-load-warnings-at-0955-static-fraction)
-12. [Dual-Stack Cloudflare IPv6 `SSLEOFError`, 250KB Upload Latency & the "Slow Tokenizer" Red Herring](#12-dual-stack-cloudflare-ipv6-ssleoferror-250kb-upload-latency--the-slow-tokenizer-red-herring)
+12. [The "Using a Slow Tokenizer" Warning Red Herring (`Qwen4Tokenizer`)](#12-the-using-a-slow-tokenizer-warning-red-herring-qwen4tokenizer)
 
 ---
 
@@ -145,7 +145,7 @@
 - **Verified Fix** ([`patches/patch_qwen4_detector.py`](../patches/patch_qwen4_detector.py)):
   - Emits `ToolCallItem(name=func_name, parameters="{")` the instant `<tool_call>\n<function=NAME>\n` arrives.
   - For pure `"type": "string"` parameters (covering `content`, `code`, `command`, `patch`, `path`, etc.), streams characters live via exact algebraic JSON string escaping (`json.dumps(chunk, ensure_ascii=False)[1:-1]`), holding back only a single `\n` at line boundaries to disambiguate `</parameter>`.
-  - **Live Before/After Measurement** (50-line `write_file` tool call over Cloudflare):
+  - **Live Before/After Measurement** (50-line `write_file` tool call):
     - **Before**: `tool = 1` chunk, **`max_chunk_gap = 1,585ms`**
     - **After (OpenAI `/v1/chat/completions`)**: **`tool = 230–243` chunks**, **`max_chunk_gap = 60ms`** (**26× improvement**), 100% valid JSON
     - **After (Anthropic `/v1/messages`)**: **`tool = 138` chunks**, **`max_chunk_gap = 29ms`**, 100% valid JSON
@@ -169,9 +169,8 @@
 
 ---
 
-## 12. Dual-Stack Cloudflare IPv6 `SSLEOFError`, 250KB Upload Latency & the "Slow Tokenizer" Red Herring
+## 12. The "Using a Slow Tokenizer" Warning Red Herring (`Qwen4Tokenizer`)
 
-- **Myth busted**: SGLang logs `UserWarning: Using a slow tokenizer. This might cause a significant slowdown.` for `Qwen4Tokenizer`. **Benchmarking on live hardware disproved this**: `Qwen4Tokenizer` uses Rust `tiktoken` internally and encodes **`82,627` tokens (224 KB) in `13.0 ms`** (`6.39M tok/s`)!
-- **Real network culprit**:
-  1. On dual-stack ISPs/TUN setups, Cloudflare IPv6 (`2606:4700:...`) frequently resets TLS with `SSLEOFError: UNEXPECTED_EOF_WHILE_READING`, causing clients to stall, retry, or flap across 3 different egress IPs per minute. **Fix**: route your tunnel domain via a stable IPv4 proxy/rule.
-  2. Uploading raw `250 KB` JSON prompts across continents adds `2–3s` before SGLang receives byte #1. **Fix**: V3.2 proxy transparently decompresses `Content-Encoding: gzip` request bodies (`247,708 B` → `952 B`, cutting cold 55K end-to-end TTFT from `4,722ms` to `3,064ms`, and cached TTFT to `1,647ms`) and sends `Cache-Control: no-cache, no-transform` + 15s SSE heartbeats to prevent Cloudflare 524 timeouts.
+- **Symptom**: SGLang logs `UserWarning: Using a slow tokenizer. This might cause a significant slowdown.` when loading `Qwen4Tokenizer`, tempting users to waste hours trying to convert or replace `tokenizer.json`.
+- **Measured Reality**: Benchmarking directly inside the serving container disproved this warning completely — `Qwen4Tokenizer` delegates to Rust **`tiktoken`** under the hood and encodes **`82,627` tokens (`224 KB` of code/JSON) in `13.0 ms` (`6.39M tok/s`)**.
+- **Takeaway**: Ignore this benign `transformers` warning; tokenization is never a TTFT bottleneck on Qwen4. If you see multi-second TTFT on long prompts, check prefix cache hits (`x-anthropic-billing-header`, Pitfall #8) or `--chunked-prefill-size` (Pitfall #11) instead.

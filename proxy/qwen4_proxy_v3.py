@@ -12,7 +12,7 @@ Features:
       3) Conflicting `enable_thinking=False` + `reasoning_effort`
       4) Non-JSON strings in historical `tool_calls[].function.arguments` (`strict_arguments=True`)
       5) `input_tokens + max_tokens > max_req_len` overflow -> automatic clamp & transparent retry
-  - 15s SSE `: keepalive\\n\\n` heartbeats + `Cache-Control: no-cache, no-transform` (anti-Cloudflare 524)
+  - 15s SSE `: keepalive\\n\\n` heartbeats + `Cache-Control: no-cache, no-transform` (prevents proxy/LB idle timeouts)
   - Transparent `Content-Encoding: gzip` request body decompression
   - Client-disconnect propagation (`_force_close_upstream`) to immediately abort orphaned GPU work
   - Zero-pollution rolling last-request replay keep-alive (`/v1/keepalive/status`, `/v1/keepalive/replay`)

@@ -1,5 +1,5 @@
-# Example Claude Code environment variables for Qwen4-35B-A3B BF16 on SGLang
-export ANTHROPIC_BASE_URL="https://YOUR_ENDPOINT_DOMAIN"
+# Example Claude Code environment variables for local Qwen4-35B-A3B BF16 on SGLang
+export ANTHROPIC_BASE_URL="http://127.0.0.1:8000"
 export ANTHROPIC_AUTH_TOKEN="sk-qwen4-YOUR_API_KEY"
 export ANTHROPIC_MODEL="qwen4-35b-a3b-heretic"
 export ANTHROPIC_DEFAULT_OPUS_MODEL="qwen4-35b-a3b-heretic"

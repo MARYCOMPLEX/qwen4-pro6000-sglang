@@ -9,7 +9,7 @@ Thank you for your interest in improving Qwen4 + SGLang serving on Blackwell GPU
 4. **Pitfall reports**: New CUDA / FlashInfer / Driver / Agent client incompatibilities with exact logs and fixes.
 
 ## Development & Pull Request Checklist
-1. Never commit real API keys, Cloudflare Tunnel tokens, personal domains, or IP addresses.
+1. Never commit real API keys, tokens, personal domains, or IP addresses.
 2. Run offline tests before opening a PR:
    ```bash
    python -m unittest discover -s tests -v

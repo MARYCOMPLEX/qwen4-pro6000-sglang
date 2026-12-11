@@ -2,7 +2,7 @@
 
 import os
 
-BASE_URL = os.environ.get("QWEN4_BASE_URL", "https://YOUR_ENDPOINT_DOMAIN")
+BASE_URL = os.environ.get("QWEN4_BASE_URL", "http://127.0.0.1:8000")
 API_KEY = os.environ.get("QWEN4_API_KEY", "sk-qwen4-YOUR_API_KEY")
 MODEL = os.environ.get("QWEN4_MODEL", "qwen4-35b-a3b-heretic")
 

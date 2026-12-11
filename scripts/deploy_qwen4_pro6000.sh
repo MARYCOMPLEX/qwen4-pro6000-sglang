@@ -2,19 +2,20 @@
 # Copyright 2026 qwen4-pro6000-sglang contributors
 # Licensed under the Apache License, Version 2.0
 #
-# One-click production deployer for Full BF16 Qwen4-35B-A3B + DFlash2 on
-# NVIDIA RTX PRO 6000 96GB (Blackwell sm_120) with SGLang, V3.2 Dual-Auth Proxy,
-# Incremental Tool-Call Streaming Patch, Cloudflare Tunnel, and Passive Watchdog.
+# One-click model deployment script for Full BF16 Qwen4-35B-A3B + DFlash2 on
+# NVIDIA RTX PRO 6000 96GB (Blackwell sm_120) using SGLang, with the incremental
+# tool-call streaming patch, optional local OpenAI/Anthropic compatibility proxy,
+# and passive crash-only watchdog.
 #
-# Quick start (zero-config Quick Tunnel + random API key):
+# Quick start (Full BF16 746K context + local compatibility proxy on :8000):
 #   bash scripts/deploy_qwen4_pro6000.sh
 #
-# Optional named Cloudflare tunnel:
-#   CF_TUNNEL_MODE=named CF_TUNNEL_TOKEN="<TOKEN>" PERMANENT_URL="https://llm.example.com" \
-#   API_KEY="sk-qwen4-custom" bash scripts/deploy_qwen4_pro6000.sh
+# Direct SGLang only (no proxy layer, bind SGLang directly on :8099):
+#   ENABLE_PROXY=0 SGLANG_HOST=0.0.0.0 bash scripts/deploy_qwen4_pro6000.sh
 #
-# Optional direct (no tunnel):
-#   CF_TUNNEL_MODE=none PROXY_HOST=0.0.0.0 bash scripts/deploy_qwen4_pro6000.sh
+# Max pure-BF16 context (823K tokens) or custom Qwen4 checkpoint:
+#   MODEL_REPO="yanauto/Qwen4-35B-A3B-Heretic" MEM_FRACTION_STATIC=0.955 \
+#   bash scripts/deploy_qwen4_pro6000.sh
 
 set -euo pipefail
 
@@ -33,7 +34,7 @@ FLASHINFER_VER="${FLASHINFER_VER:-0.7.6.post1}"
 TILELANG_VER="${TILELANG_VER:-0.1.16}"
 TVM_FFI_VER="${TVM_FFI_VER:-0.1.12}"
 
-# Tuning knobs (default = 746K pure BF16 + 5 GiB free headroom; set 0.955 for 823K pure BF16)
+# Model serving tuning knobs (0.935 -> 746K pure BF16 + 5.06 GB headroom; 0.955 -> 823K pure BF16)
 MEM_FRACTION_STATIC="${MEM_FRACTION_STATIC:-0.935}"
 CHUNKED_PREFILL_SIZE="${CHUNKED_PREFILL_SIZE:-16384}"
 MAX_MAMBA_CACHE_SIZE="${MAX_MAMBA_CACHE_SIZE:-16}"
@@ -42,21 +43,21 @@ DFLASH_BLOCK_SIZE="${DFLASH_BLOCK_SIZE:-8}"
 RUN_DRYRUN_WARMUP="${RUN_DRYRUN_WARMUP:-0}"
 APPLY_STREAM_TOOL_PATCH="${APPLY_STREAM_TOOL_PATCH:-1}"
 
-# Networking / Auth / Tunnel
+# Local serving endpoints (bring your own reverse proxy / firewall / VPN if exposing remotely)
+SGLANG_HOST="${SGLANG_HOST:-127.0.0.1}"
 SGLANG_PORT="${SGLANG_PORT:-8099}"
+ENABLE_PROXY="${ENABLE_PROXY:-1}"
 PROXY_HOST="${PROXY_HOST:-127.0.0.1}"
 PROXY_PORT="${PROXY_PORT:-8000}"
-CF_TUNNEL_MODE="${CF_TUNNEL_MODE:-quick}"   # quick | named | none
-CF_TUNNEL_TOKEN="${CF_TUNNEL_TOKEN:-}"
-PERMANENT_URL="${PERMANENT_URL:-}"
 API_KEY="${API_KEY:-}"
+ENABLE_WATCHDOG="${ENABLE_WATCHDOG:-1}"
 
 log() { echo "[$(date -u +%H:%M:%S)] $*"; }
 
 mkdir -p "$WORK_DIR"/{logs,models}
 cd "$WORK_DIR"
 
-log "=== 1/7 Hardware & Environment Preflight ==="
+log "=== 1/6 Hardware & Environment Preflight ==="
 if ! command -v nvidia-smi >/dev/null 2>&1; then
   echo "ERROR: nvidia-smi not found. A CUDA GPU is required." >&2
   exit 1
@@ -70,25 +71,18 @@ fi
 free -h | sed -n '1,2p'
 df -h "$WORK_DIR" | sed -n '1,2p'
 
-if [[ -z "$API_KEY" ]]; then
+if [[ "$ENABLE_PROXY" == "1" && -z "$API_KEY" ]]; then
   API_KEY="sk-qwen4-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
-  log "Generated random API Key (saved to $WORK_DIR/qwen4_endpoint.json)."
+  log "Generated local API Key (saved to $WORK_DIR/qwen4_endpoint.json)."
 fi
 
-log "=== 2/7 Installing uv & cloudflared ==="
+log "=== 2/6 Installing uv & Starting Parallel HF Xet Weight Download ==="
 if ! command -v uv >/dev/null 2>&1; then
   curl -LsSf https://astral.sh/uv/install.sh | sh
   export PATH="$HOME/.local/bin:$PATH"
 fi
 export PATH="$HOME/.local/bin:$PATH"
 
-if [[ "$CF_TUNNEL_MODE" != "none" ]] && ! command -v cloudflared >/dev/null 2>&1; then
-  log "Downloading cloudflared (linux-amd64)..."
-  curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" -o /usr/local/bin/cloudflared
-  chmod +x /usr/local/bin/cloudflared
-fi
-
-log "=== 3/7 Starting Background HF Xet Weight Download (BF16 + DFlash2) ==="
 MODEL_DIR="$WORK_DIR/models/qwen4-35b-a3b-heretic-bf16"
 DRAFT_DIR="$WORK_DIR/models/qwen4-35b-a3b-dflash2"
 
@@ -113,14 +107,14 @@ PY
 DL_PID=$!
 log "Model download running in background (PID=$DL_PID, log=$WORK_DIR/logs/download.log)"
 
-log "=== 4/7 Building Isolated Python 3.12 SGLang + Blackwell CUDA 13.0 .venv ==="
+log "=== 3/6 Building Isolated Python 3.12 SGLang + Blackwell CUDA 13.0 .venv ==="
 VENV="$WORK_DIR/.venv"
 if [[ ! -d "$VENV" ]]; then
   uv venv --python 3.12 "$VENV"
 fi
 VPY="$VENV/bin/python"
 
-# Step 4a: Base sglang release wheel provides prebuilt Rust extensions (.so)
+# Step 3a: Base sglang release wheel provides prebuilt Rust extensions (.so)
 uv pip install --python "$VPY" --index-strategy unsafe-best-match \
   "sglang[all]" "httpx>=0.28" "uvicorn>=0.34" "jsonschema>=4.23"
 
@@ -131,7 +125,7 @@ if [[ -d "$SITE_PKG/sglang/srt/rust_extensions" ]]; then
   cp -a "$SITE_PKG/sglang/srt/rust_extensions" /tmp/sglang_so_bak/rust_extensions
 fi
 
-# Step 4b: Upgrade sglang python package to verified Qwen4 commit (skip Rust recompile)
+# Step 3b: Upgrade sglang python package to verified Qwen4 commit (skip Rust recompile)
 SGLANG_BUILD_RUST_EXTS=none uv pip install --python "$VPY" --no-deps --force-reinstall \
   "sglang @ git+https://github.com/sgl-project/sglang.git@${SGLANG_COMMIT}#subdirectory=python"
 
@@ -141,7 +135,7 @@ if [[ -d /tmp/sglang_so_bak/rust_extensions ]]; then
   cp -an /tmp/sglang_so_bak/rust_extensions/* "$SITE_PKG/sglang/srt/rust_extensions/" || true
 fi
 
-# Step 4c: Pin CUDA 13.0 + FlashInfer + TileLang + TVM-FFI + NumPy<2.5 to match Driver 580+ (Blackwell sm_120)
+# Step 3c: Pin CUDA 13.0 + FlashInfer + TileLang + TVM-FFI + NumPy<2.5 to match Driver 580+ (Blackwell sm_120)
 uv pip install --python "$VPY" --index-strategy unsafe-best-match \
   --extra-index-url https://download.pytorch.org/whl/cu130 \
   "torch==${TORCH_VER}+cu130" \
@@ -164,7 +158,7 @@ print("STACK_OK:", {
 })
 '
 
-# Step 4d: Apply incremental tool-call streaming patch to qwen4_detector.py
+# Step 3d: Apply incremental tool-call streaming patch to qwen4_detector.py
 if [[ "$APPLY_STREAM_TOOL_PATCH" == "1" ]]; then
   log "Applying incremental tool-call streaming patch to qwen4_detector.py..."
   "$VPY" "$REPO_ROOT/patches/patch_qwen4_detector.py"
@@ -174,7 +168,7 @@ log "Waiting for background weight download (PID=$DL_PID) to complete..."
 wait "$DL_PID"
 log "Weights download complete!"
 
-log "=== 5/7 Generating Runtime Launch Scripts ==="
+log "=== 4/6 Generating Runtime Launch Scripts ==="
 cp -f "$REPO_ROOT/proxy/qwen4_proxy_v3.py" "$WORK_DIR/qwen4_proxy_v3.py"
 cp -f "$REPO_ROOT/watchdog/service_watchdog_qwen4.py" "$WORK_DIR/service_watchdog_qwen4.py"
 
@@ -198,7 +192,7 @@ exec "\$WORK/.venv/bin/python" -m sglang.launch_server \\
   --model-path "$MODEL_DIR" \\
   --served-model-name "$SERVED_MODEL" \\
   --trust-remote-code \\
-  --host 127.0.0.1 \\
+  --host "$SGLANG_HOST" \\
   --port "$SGLANG_PORT" \\
   --tp 1 \\
   --dtype bfloat16 \\
@@ -246,7 +240,7 @@ if [[ "$RUN_DRYRUN_WARMUP" == "1" ]]; then
   " && log "Dummy JIT warmup succeeded!" || log "Dummy warmup exited non-zero; continuing to real startup."
 fi
 
-log "=== 6/7 Launching SGLang, V3.2 Proxy, Tunnel & Passive Watchdog ==="
+log "=== 5/6 Launching SGLang Model Engine & Optional Compatibility Layer ==="
 pkill -f "[s]ervice_watchdog_qwen4.py" 2>/dev/null || true
 pkill -f "[q]wen4_proxy_v3.py" 2>/dev/null || true
 pkill -f "[s]glang.launch_server" 2>/dev/null || true
@@ -254,7 +248,7 @@ sleep 2
 
 nohup bash "$WORK_DIR/start_sglang.sh" > "$WORK_DIR/logs/sglang.log" 2>&1 </dev/null &
 SGL_PID=$!
-log "SGLang started (PID=$SGL_PID). Waiting for :${SGLANG_PORT}/v1/models (first Blackwell JIT run may take 5-10 min; cached ~2.5 min)..."
+log "SGLang started (PID=$SGL_PID). Waiting for :${SGLANG_PORT}/v1/models (first Blackwell JIT run may take 5-8 min; warm restart ~2.5 min)..."
 
 READY=0
 for i in $(seq 1 180); do
@@ -279,7 +273,9 @@ MAX_CTX="$(grep -oE 'max_total_num_tokens=[0-9]+' "$WORK_DIR/logs/sglang.log" 2>
 MAX_CTX="${MAX_CTX:-745536}"
 log "SGLang READY! Detected pure BF16 max_total_num_tokens=${MAX_CTX}"
 
-cat > "$WORK_DIR/start_proxy.sh" <<SH
+ENDPOINT_URL="http://127.0.0.1:${SGLANG_PORT}"
+if [[ "$ENABLE_PROXY" == "1" ]]; then
+  cat > "$WORK_DIR/start_proxy.sh" <<SH
 #!/usr/bin/env bash
 set -uo pipefail
 WORK="$WORK_DIR"
@@ -293,71 +289,41 @@ export QWEN4_MAX_CTX_TOKENS="${MAX_CTX}"
 export QWEN4_ERR_LOG_PATH="\$WORK/logs/proxy_errors.log"
 exec "\$WORK/.venv/bin/python" -u "\$WORK/qwen4_proxy_v3.py"
 SH
-chmod +x "$WORK_DIR/start_proxy.sh"
+  chmod +x "$WORK_DIR/start_proxy.sh"
 
-nohup bash "$WORK_DIR/start_proxy.sh" > "$WORK_DIR/logs/proxy.log" 2>&1 </dev/null &
-sleep 2
-curl -sf "http://127.0.0.1:${PROXY_PORT}/health" | tee /dev/stderr
-echo ""
-
-PUBLIC_URL="http://${PROXY_HOST}:${PROXY_PORT}"
-if [[ "$CF_TUNNEL_MODE" == "named" ]]; then
-  if [[ -z "$CF_TUNNEL_TOKEN" ]]; then
-    echo "ERROR: CF_TUNNEL_MODE=named requires CF_TUNNEL_TOKEN." >&2
-    exit 1
-  fi
-  printf '%s' "$CF_TUNNEL_TOKEN" > "$WORK_DIR/.cf_tunnel_token"
-  chmod 600 "$WORK_DIR/.cf_tunnel_token"
-  cat > "$WORK_DIR/start_tunnel.sh" <<SH
-#!/usr/bin/env bash
-set -uo pipefail
-TOKEN=\$(cat "$WORK_DIR/.cf_tunnel_token")
-exec cloudflared tunnel --no-autoupdate run --protocol http2 --token "\$TOKEN"
-SH
-  chmod +x "$WORK_DIR/start_tunnel.sh"
-  pkill -f "[c]loudflared tunnel" 2>/dev/null || true
-  nohup bash "$WORK_DIR/start_tunnel.sh" > "$WORK_DIR/logs/cloudflared.log" 2>&1 </dev/null &
-  sleep 4
-  PUBLIC_URL="${PERMANENT_URL:-https://YOUR_NAMED_TUNNEL_DOMAIN}"
-elif [[ "$CF_TUNNEL_MODE" == "quick" ]]; then
-  cat > "$WORK_DIR/start_tunnel.sh" <<SH
-#!/usr/bin/env bash
-set -uo pipefail
-exec cloudflared tunnel --no-autoupdate --protocol http2 --url "http://127.0.0.1:${PROXY_PORT}"
-SH
-  chmod +x "$WORK_DIR/start_tunnel.sh"
-  pkill -f "[c]loudflared tunnel" 2>/dev/null || true
-  nohup bash "$WORK_DIR/start_tunnel.sh" > "$WORK_DIR/logs/cloudflared.log" 2>&1 </dev/null &
-  for i in $(seq 1 20); do
-    QURL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$WORK_DIR/logs/cloudflared.log" | head -n1 || true)"
-    if [[ -n "$QURL" ]]; then
-      PUBLIC_URL="$QURL"
-      break
-    fi
-    sleep 1
-  done
+  nohup bash "$WORK_DIR/start_proxy.sh" > "$WORK_DIR/logs/proxy.log" 2>&1 </dev/null &
+  sleep 2
+  curl -sf "http://127.0.0.1:${PROXY_PORT}/health" | tee /dev/stderr
+  echo ""
+  ENDPOINT_URL="http://${PROXY_HOST}:${PROXY_PORT}"
 fi
 
-# Start passive crash-only watchdog
-QWEN4_WORK_DIR="$WORK_DIR" CF_TUNNEL_MODE="$CF_TUNNEL_MODE" \
-  nohup "$VPY" -u "$WORK_DIR/service_watchdog_qwen4.py" >> "$WORK_DIR/logs/watchdog.log" 2>&1 </dev/null &
+if [[ "$ENABLE_WATCHDOG" == "1" ]]; then
+  QWEN4_WORK_DIR="$WORK_DIR" QWEN4_ENABLE_PROXY="$ENABLE_PROXY" \
+    nohup "$VPY" -u "$WORK_DIR/service_watchdog_qwen4.py" >> "$WORK_DIR/logs/watchdog.log" 2>&1 </dev/null &
+fi
 
 cat > "$WORK_DIR/qwen4_endpoint.json" <<JSON
 {
-  "public_url": "${PUBLIC_URL}",
-  "local_url": "http://127.0.0.1:${PROXY_PORT}",
+  "local_url": "${ENDPOINT_URL}",
+  "sglang_url": "http://${SGLANG_HOST}:${SGLANG_PORT}",
+  "proxy_enabled": $([[ "$ENABLE_PROXY" == "1" ]] && echo true || echo false),
   "api_key": "${API_KEY}",
   "model": "${SERVED_MODEL}",
-  "max_ctx_tokens": ${MAX_CTX},
-  "tunnel_mode": "${CF_TUNNEL_MODE}"
+  "max_ctx_tokens": ${MAX_CTX}
 }
 JSON
 chmod 600 "$WORK_DIR/qwen4_endpoint.json"
 
-log "=== 7/7 Running 8-Check End-to-End Verification ==="
-"$VPY" "$REPO_ROOT/scripts/verify_qwen4_e2e.py" --info "$WORK_DIR/qwen4_endpoint.json"
+log "=== 6/6 Running End-to-End Verification ==="
+if [[ "$ENABLE_PROXY" == "1" ]]; then
+  "$VPY" "$REPO_ROOT/scripts/verify_qwen4_e2e.py" --info "$WORK_DIR/qwen4_endpoint.json"
+else
+  curl -sf "http://127.0.0.1:${SGLANG_PORT}/v1/models" && echo ""
+fi
 
 log "DEPLOY_SUCCESS!"
-log "Public URL : ${PUBLIC_URL}"
+log "Endpoint   : ${ENDPOINT_URL}"
+log "SGLang Raw : http://${SGLANG_HOST}:${SGLANG_PORT}"
 log "Model      : ${SERVED_MODEL} (${MAX_CTX} pure BF16 tokens)"
-log "Endpoint   : ${WORK_DIR}/qwen4_endpoint.json"
+log "Metadata   : ${WORK_DIR}/qwen4_endpoint.json"
